@@ -394,6 +394,19 @@
                     </div>
                     <small class="text-muted text-center">Bars = each day's realized P/L. Line = running total. Dashed line = your daily loss cap.</small>
                 </div>
+                <div class="card p-4 d-flex flex-column mt-4">
+                    <h5 class="card-title text-center text-white mb-1">Net P/L by Underlying</h5>
+                    <div class="small text-secondary text-center mb-3">Realized P/L after fees, grouped by ticker (follows the date range)</div>
+                    <div style="position:relative; height:240px;" id="und-chart-wrap">
+                        <canvas id="underlyingChart"></canvas>
+                    </div>
+                    <div class="table-responsive mt-3">
+                        <table class="table table-sm table-dark mb-0 small" style="--bs-table-bg: transparent;">
+                            <thead><tr class="text-secondary"><th>Ticker</th><th class="text-end">Trades</th><th class="text-end">Win %</th><th class="text-end">Avg win</th><th class="text-end">Avg loss</th><th class="text-end">Biggest loss</th><th class="text-end">Net</th></tr></thead>
+                            <tbody id="underlying-table"></tbody>
+                        </table>
+                    </div>
+                </div>
             </div>
 
             <div class="col-lg-6" id="right-panel-tabs">
@@ -615,6 +628,7 @@
         let reconData = null;
         let dailyPnlChart;
         let cumPnlChart;
+        let underlyingChart;
 
         const CHART_PROFIT_COLOR_HEX = '#22c55e'; 
         const CHART_PROFIT_COLOR_RGB = 'rgba(34, 197, 94, 0.75)'; 
@@ -963,6 +977,7 @@
                 });
             }
             renderCumPnlChart(labels, cumulative);
+            renderUnderlyingChart();
             dailyPnlChart = new Chart(canvas.getContext('2d'), {
                 data: { labels, datasets },
                 options: {
@@ -979,6 +994,72 @@
                     }
                 }
             });
+        }
+
+        function renderUnderlyingChart() {
+            const canvas = document.getElementById('underlyingChart');
+            if (!canvas || typeof Chart === 'undefined') return;
+            if (underlyingChart) underlyingChart.destroy();
+            const r = getChartRange();
+            const by = {};
+            aggregatedTradePairsData.forEach(t => {
+                const v = parseFloat(t.TotalNetProfit);
+                if (isNaN(v) || !t.MaxCloseDate || !inChartRange(t.MaxCloseDate, r)) return;
+                const u = String(t.Symbol || '').trim().split(/\s+/)[0] || '?';
+                const g = by[u] = by[u] || { net: 0, n: 0, w: 0, winSum: 0, lossSum: 0, l: 0, worst: 0 };
+                g.net += v; g.n++;
+                if (v > 0) { g.w++; g.winSum += v; } else if (v < 0) { g.l++; g.lossSum += v; if (v < g.worst) g.worst = v; }
+            });
+            const rows = Object.entries(by).sort((a, b) => b[1].net - a[1].net);
+            const wrap = document.getElementById('und-chart-wrap');
+            if (wrap) wrap.style.height = Math.max(140, rows.length * 44 + 50) + 'px';
+            const money = (x, sign) => `${x < 0 ? '-' : (sign ? '+' : '')}$${Math.abs(x).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            const vals = rows.map(([, g]) => +g.net.toFixed(2));
+            const valueLabels = { id: 'undLabels', afterDatasetsDraw(chart) {
+                const c = chart.ctx, meta = chart.getDatasetMeta(0);
+                c.save(); c.font = '600 12px Inter, sans-serif'; c.fillStyle = '#e5e7eb'; c.textBaseline = 'middle';
+                meta.data.forEach((bar, i) => {
+                    const v = vals[i], txt = money(v, true);
+                    const w = c.measureText(txt).width;
+                    let x = v >= 0 ? bar.x + 6 : bar.x - 6 - w;
+                    x = Math.min(Math.max(x, chart.chartArea.left + 2), chart.chartArea.right - w - 2);
+                    c.fillText(txt, x, bar.y);
+                });
+                c.restore();
+            } };
+            const maxAbs = Math.max(1, ...vals.map(Math.abs));
+            underlyingChart = new Chart(canvas.getContext('2d'), {
+                type: 'bar',
+                data: { labels: rows.map(([u]) => u), datasets: [{
+                    data: vals,
+                    backgroundColor: vals.map(v => v >= 0 ? CHART_PROFIT_COLOR_RGB : CHART_LOSS_COLOR_RGB),
+                    borderColor: vals.map(v => v >= 0 ? CHART_PROFIT_COLOR_HEX : CHART_LOSS_COLOR_HEX),
+                    borderWidth: 1, borderRadius: 4, barPercentage: 0.7
+                }] },
+                options: {
+                    indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+                    layout: { padding: { left: 8, right: 8 } },
+                    scales: {
+                        x: { suggestedMin: Math.min(0, ...vals) - maxAbs * 0.25, suggestedMax: Math.max(0, ...vals) + maxAbs * 0.25,
+                             ticks: { color: 'white', callback: v => `${v < 0 ? '-' : ''}$${Math.abs(v).toLocaleString()}` },
+                             grid: { color: c => c.tick.value === 0 ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.06)' } },
+                        y: { ticks: { color: 'white', font: { weight: '600' } }, grid: { display: false } }
+                    },
+                    plugins: { legend: { display: false },
+                        tooltip: { callbacks: { label: c => { const g = rows[c.dataIndex][1]; return [`Net: ${money(g.net, true)}`, `${g.n} trades · ${(g.w / g.n * 100).toFixed(0)}% win`]; } } } }
+                },
+                plugins: [valueLabels]
+            });
+            const tb = document.getElementById('underlying-table');
+            if (tb) tb.innerHTML = rows.length ? rows.map(([u, g]) => `<tr>
+                <td class="fw-semibold">${String(u).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))}</td>
+                <td class="text-end">${g.n}</td>
+                <td class="text-end">${(g.w / g.n * 100).toFixed(0)}%</td>
+                <td class="text-end text-win">${g.w ? money(g.winSum / g.w) : '-'}</td>
+                <td class="text-end text-loss">${g.l ? money(g.lossSum / g.l) : '-'}</td>
+                <td class="text-end text-loss">${g.worst < 0 ? money(g.worst) : '-'}</td>
+                <td class="text-end fw-semibold ${g.net >= 0 ? 'text-win' : 'text-loss'}">${money(g.net, true)}</td></tr>`).join('')
+                : '<tr><td colspan="7" class="text-secondary text-center">No closed trades in this range</td></tr>';
         }
 
         function renderCumPnlChart(labels, cumulative) {
@@ -1003,9 +1084,9 @@
             const ctx = canvas.getContext('2d');
             const h = canvas.height || 400;
             const gUp = ctx.createLinearGradient(0, 0, 0, h);
-            gUp.addColorStop(0, 'rgba(34, 197, 94, 0.40)'); gUp.addColorStop(1, 'rgba(34, 197, 94, 0.02)');
+            gUp.addColorStop(0, 'rgba(34, 197, 94, 0.45)'); gUp.addColorStop(1, 'rgba(34, 197, 94, 0.15)');
             const gDn = ctx.createLinearGradient(0, 0, 0, h);
-            gDn.addColorStop(0, 'rgba(239, 68, 68, 0.02)'); gDn.addColorStop(1, 'rgba(239, 68, 68, 0.40)');
+            gDn.addColorStop(0, 'rgba(239, 68, 68, 0.15)'); gDn.addColorStop(1, 'rgba(239, 68, 68, 0.45)');
             cumPnlChart = new Chart(ctx, {
                 type: 'line',
                 data: { labels: L, datasets: [{
@@ -1017,6 +1098,17 @@
                     borderColor: CHART_PROFIT_COLOR_HEX,
                     fill: { target: 'origin', above: gUp, below: gDn }
                 }] },
+                plugins: [{ id: 'cumShade', beforeDatasetsDraw(chart) {
+                    const a = chart.chartArea, ds = chart.data.datasets[0]; if (!a) return;
+                    const y0 = chart.scales.y.getPixelForValue(0);
+                    const z = Math.min(Math.max((y0 - a.top) / (a.bottom - a.top), 0), 1);
+                    const c = chart.ctx;
+                    const up = c.createLinearGradient(0, a.top, 0, y0 > a.top ? y0 : a.bottom);
+                    up.addColorStop(0, 'rgba(34, 197, 94, 0.45)'); up.addColorStop(1, 'rgba(34, 197, 94, 0.12)');
+                    const dn = c.createLinearGradient(0, y0 < a.bottom ? y0 : a.top, 0, a.bottom);
+                    dn.addColorStop(0, 'rgba(239, 68, 68, 0.12)'); dn.addColorStop(1, 'rgba(239, 68, 68, 0.45)');
+                    ds.fill = { target: 'origin', above: up, below: dn };
+                } }],
                 options: {
                     responsive: true, maintainAspectRatio: true,
                     interaction: { mode: 'index', intersect: false },
