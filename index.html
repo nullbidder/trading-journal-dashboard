@@ -402,7 +402,7 @@
                     </div>
                     <div class="table-responsive mt-3">
                         <table class="table table-sm table-dark mb-0 small" style="--bs-table-bg: transparent;">
-                            <thead><tr class="text-secondary"><th>Ticker</th><th class="text-end">Trades</th><th class="text-end">Win %</th><th class="text-end">Avg win</th><th class="text-end">Avg loss</th><th class="text-end">Biggest loss</th><th class="text-end">Net</th></tr></thead>
+                            <thead><tr class="text-secondary"><th>Ticker</th><th class="text-end">Trades</th><th class="text-end">Win %</th><th class="text-end">Net</th></tr></thead>
                             <tbody id="underlying-table"></tbody>
                         </table>
                     </div>
@@ -1055,11 +1055,8 @@
                 <td class="fw-semibold">${String(u).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))}</td>
                 <td class="text-end">${g.n}</td>
                 <td class="text-end">${(g.w / g.n * 100).toFixed(0)}%</td>
-                <td class="text-end text-win">${g.w ? money(g.winSum / g.w) : '-'}</td>
-                <td class="text-end text-loss">${g.l ? money(g.lossSum / g.l) : '-'}</td>
-                <td class="text-end text-loss">${g.worst < 0 ? money(g.worst) : '-'}</td>
                 <td class="text-end fw-semibold ${g.net >= 0 ? 'text-win' : 'text-loss'}">${money(g.net, true)}</td></tr>`).join('')
-                : '<tr><td colspan="7" class="text-secondary text-center">No closed trades in this range</td></tr>';
+                : '<tr><td colspan="4" class="text-secondary text-center">No closed trades in this range</td></tr>';
         }
 
         function renderCumPnlChart(labels, cumulative) {
